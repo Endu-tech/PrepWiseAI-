@@ -1,73 +1,54 @@
-import { NextRequest, NextResponse } from "next/server";
-import Groq from "groq-sdk";
-import { createClient } from "@supabase/supabase-js";
-import https from "https";
+import { NextResponse } from 'next/server';
+import { generateStudyPlan } from '@/lib/groq';
+import { getSupabaseAdmin } from '@/lib/supabaseAdmin';
+import { daysUntil } from '@/lib/date';
+import { describeError } from '@/lib/errors';
 
-// const groq = new Groq({ apiKey: process.env.GROQ_API });
-// const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
-const groq = new Groq({
-  apiKey: process.env.GROQ_API_KEY,
-  maxRetries: 3,
-  httpAgent: new https.Agent({ keepAlive: false }),
-});
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
-
-export async function POST(req: NextRequest) {
+export async function POST(request: Request) {
   try {
-    const { subject, topics, examDate } = await req.json();
+    const body = await request.json().catch(() => ({}));
+    const subject = (body.subject ?? '').toString().trim();
+    const topics = (body.topics ?? '').toString().trim();
+    const examDate = (body.examDate ?? '').toString().trim();
 
     if (!subject || !topics || !examDate) {
       return NextResponse.json(
-        { error: "Missing required fields" },
+        { error: 'Subject, topics, and exam date are all required.' },
         { status: 400 }
       );
     }
 
-    const prompt = `Create a detailed, day-by-day study schedule for a student.
-Subject: ${subject}
-Topics to cover: ${topics}
-Exam date: ${examDate}
-Today's date: ${new Date().toISOString().split("T")[0]}
+    const remaining = daysUntil(examDate);
+    if (remaining < 0) {
+      return NextResponse.json(
+        { error: 'Pick an exam date that has not happened yet.' },
+        { status: 400 }
+      );
+    }
 
-Break the time remaining into a clear daily plan. For each day, list which topics to study and suggested focus areas. Keep it concise and well-organized using markdown-style lists.`;
-
-    const completion = await groq.chat.completions.create({
-      model: "llama-3.3-70b-versatile",
-      messages: [{ role: "user", content: prompt }],
+    const { days, tips } = await generateStudyPlan({
+      subject,
+      topics,
+      examDate,
+      daysUntilExam: Math.max(remaining, 1),
     });
 
-    const schedule = completion.choices[0]?.message?.content ?? "";
-
+    const supabase = getSupabaseAdmin();
     const { data, error } = await supabase
-      .from("plans")
-      .insert([
-        {
-          subject,
-          topics,
-          exam_date: examDate,
-          schedule,
-        },
-      ])
-      .select();
+      .from('endex_plans')
+      .insert({ subject, topics, exam_date: examDate, plan: { days, tips } })
+      .select()
+      .single();
 
     if (error) {
-      console.error(error);
       return NextResponse.json(
-        { error: "Failed to save plan" },
+        { error: `The plan was generated but could not be saved: ${error.message}` },
         { status: 500 }
       );
     }
 
-    return NextResponse.json({ plan: data[0] }, { status: 200 });
-  } catch (err) {
-    console.error(err);
-    return NextResponse.json(
-      { error: "Something went wrong" },
-      { status: 500 }
-    );
+    return NextResponse.json({ plan: data }, { status: 201 });
+  } catch (err: any) {
+    return NextResponse.json({ error: describeError(err) }, { status: 500 });
   }
 }

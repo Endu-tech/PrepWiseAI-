@@ -1,102 +1,125 @@
-"use client";
+'use client';
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useState } from 'react';
+import type { StudyPlanRecord } from '@/types';
+import { todayISO, daysUntil } from '@/lib/date';
 
-export default function StudyForm() {
-  const [subject, setSubject] = useState("");
-  const [topics, setTopics] = useState("");
-  const [examDate, setExamDate] = useState("");
+export default function StudyForm({
+  onGenerated,
+}: {
+  onGenerated: (plan: StudyPlanRecord) => void;
+}) {
+  const [subject, setSubject] = useState('');
+  const [topics, setTopics] = useState('');
+  const [examDate, setExamDate] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setError("");
-    setLoading(true);
+    setError(null);
 
+    if (!subject.trim() || !topics.trim() || !examDate) {
+      setError('Fill in the subject, topics, and exam date before generating a plan.');
+      return;
+    }
+
+    setLoading(true);
     try {
-      const res = await fetch("/api/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const res = await fetch('/api/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ subject, topics, examDate }),
       });
+      const data = await res.json();
 
       if (!res.ok) {
-        throw new Error("Failed to generate study plan");
+        throw new Error(data.error || 'Could not generate a plan. Try again.');
       }
 
-      await res.json();
-      router.push("/plans");
-    } catch (err) {
-      setError("Something went wrong. Please try again.");
-      console.error(err);
+      onGenerated(data.plan);
+      setSubject('');
+      setTopics('');
+      setExamDate('');
+    } catch (err: any) {
+      setError(err.message || 'Something went wrong.');
     } finally {
       setLoading(false);
     }
   }
 
+  const remaining = examDate ? daysUntil(examDate) : null;
+
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="max-w-md mx-auto bg-white shadow-md rounded-lg p-6 space-y-4"
-    >
-      <h1 className="text-2xl font-bold text-gray-800">PrepWise AI</h1>
-      <p className="text-gray-500 text-sm">
-        Tell us what you're studying and we'll build your plan.
-      </p>
-
-      <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">
-          Subject
-        </label>
-        <input
-          type="text"
-          value={subject}
-          onChange={(e) => setSubject(e.target.value)}
-          required
-          placeholder="e.g. Biology"
-          className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-        />
+    <div className="panel rounded-2xl p-7 sm:p-8">
+      <div className="flex items-center justify-between mb-6">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-wider text-indigo mb-1.5">New session</p>
+          <h2 className="font-display text-lg font-semibold text-text">Build a study plan</h2>
+        </div>
+        {remaining !== null && (
+          <span className="font-mono text-[11px] uppercase tracking-wider rounded-full border border-edge bg-surfacealt px-3 py-1.5 text-subtext">
+            {remaining < 0 ? 'date passed' : remaining === 0 ? 'exam today' : `${remaining}d out`}
+          </span>
+        )}
       </div>
 
-      <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">
-          Topics
-        </label>
-        <textarea
-          value={topics}
-          onChange={(e) => setTopics(e.target.value)}
-          required
-          placeholder="e.g. Cell structure, Genetics, Photosynthesis"
-          rows={3}
-          className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-        />
-      </div>
+      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+        <div>
+          <label htmlFor="subject" className="block font-mono text-xs uppercase tracking-wider text-subtext mb-2">
+            Subject
+          </label>
+          <input
+            id="subject"
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            placeholder="e.g. Organic Chemistry"
+            className="w-full rounded-lg border border-edge bg-surfacealt px-4 py-2.5 text-sm text-text placeholder:text-subtext/50 focus:outline-none focus:ring-2 focus:ring-indigo focus:border-indigo transition"
+          />
+        </div>
 
-      <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">
-          Exam Date
-        </label>
-        <input
-          type="date"
-          value={examDate}
-          onChange={(e) => setExamDate(e.target.value)}
-          required
-          className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-        />
-      </div>
+        <div>
+          <label htmlFor="topics" className="block font-mono text-xs uppercase tracking-wider text-subtext mb-2">
+            Topics <span className="text-subtext/60">(comma separated)</span>
+          </label>
+          <textarea
+            id="topics"
+            value={topics}
+            onChange={(e) => setTopics(e.target.value)}
+            rows={3}
+            placeholder="Reaction mechanisms, stereochemistry, spectroscopy"
+            className="w-full resize-none rounded-lg border border-edge bg-surfacealt px-4 py-2.5 text-sm text-text placeholder:text-subtext/50 focus:outline-none focus:ring-2 focus:ring-indigo focus:border-indigo transition"
+          />
+        </div>
 
-      {error && <p className="text-red-500 text-sm">{error}</p>}
+        <div>
+          <label htmlFor="examDate" className="block font-mono text-xs uppercase tracking-wider text-subtext mb-2">
+            Exam date
+          </label>
+          <input
+            id="examDate"
+            type="date"
+            min={todayISO()}
+            value={examDate}
+            onChange={(e) => setExamDate(e.target.value)}
+            className="w-full rounded-lg border border-edge bg-surfacealt px-4 py-2.5 text-sm text-text focus:outline-none focus:ring-2 focus:ring-indigo focus:border-indigo transition"
+          />
+        </div>
 
-      <button
-        type="submit"
-        disabled={loading}
-        className="w-full bg-blue-600 text-white py-2 rounded-md font-medium hover:bg-blue-700 disabled:opacity-50 transition"
-      >
-        {loading ? "Generating plan..." : "Generate Study Plan"}
-      </button>
-    </form>
+        {error && (
+          <p className="rounded-lg border border-coral/30 bg-coral/10 px-3 py-2 text-sm text-coral">
+            {error}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="w-full rounded-lg bg-indigo py-3 font-mono text-xs uppercase tracking-wider text-void font-medium transition hover:bg-indigo/90 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {loading ? 'Building your plan…' : 'Generate study plan'}
+        </button>
+      </form>
+    </div>
   );
 }
